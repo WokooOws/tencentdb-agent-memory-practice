@@ -21,6 +21,37 @@
 
 ---
 
+## 仓库内容与快速开始
+
+| 路径 | 说明 |
+|---|---|
+| `README.md` | 本实践报告 |
+| `scripts/deploy-stack.ps1` | Windows PowerShell 部署脚本：拉取官方镜像、生成配置、启动 MemoryCore / MemoryHub / MemoryProxy、初始化管理员；支持 DSH 专用 Anthropic 上游与 `unless-stopped` |
+| `deploy/.env.example` | 配置模板；复制为 `deploy/.env` 后填写 |
+| `THIRD_PARTY_NOTICES.md` | 上游 MIT 许可与脚本改编说明 |
+| `.gitignore` | 防止 `.env`、`.admin-key`、生成配置与备份误入库 |
+
+**Windows 快速开始**（在仓库根目录执行）：
+
+```powershell
+# 先启动 Docker Desktop
+Copy-Item deploy\.env.example deploy\.env
+# 编辑 deploy\.env：至少填 MEMORY_LLM_API_KEY、PROXY_UPSTREAM_API_KEY
+# 对接 DSH：保留 PROXY_DSH_UPSTREAM_URL；其 API Key 留空会复用 PROXY_UPSTREAM_API_KEY
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-stack.ps1
+
+# 管理员密钥（不要提交到 Git）
+Get-Content deploy\.admin-key
+
+# 暂停服务，保留数据卷
+docker stop tdai-proxy tdai-memory-hub tdai-memory-core
+```
+
+启动后打开 `http://localhost:8125`，用 `deploy/.admin-key` 登录并创建 Team / 业务用户 / Agent / Task；DSH 侧配置见第 9 节。
+
+---
+
 ## 1. 背景与目标
 
 TencentDB Agent Memory 不是“聊天记录向量库”，而是把 Agent 工作沉淀为四类可复用资产：
@@ -46,7 +77,7 @@ TencentDB Agent Memory 不是“聊天记录向量库”，而是把 Agent 工�
 ### 2.1 本地部署与自动化
 
 - 在 Windows + Docker Desktop/WSL2 环境部署 MemoryCore、MemoryProxy、MemoryHub（Panel + Knowledge）服务，打通端口、健康检查、管理员初始化与数据卷。
-- 用 **PowerShell** 实现了官方 Bash 启动脚本的 Windows 版本：参数化 `.env`、自动生成 Core/Proxy 配置、等待服务健康、初始化管理员并验证 key。
+- 用 **PowerShell** 实现了官方 Bash 启动脚本的 Windows 版本：参数化 `.env`、自动生成 Core/Proxy 配置、等待服务健康、初始化管理员并验证 key。脱敏版收录于 [scripts/deploy-stack.ps1](scripts/deploy-stack.ps1)，配置模板见 [deploy/.env.example](deploy/.env.example)。
 - 处理了本机 Docker 镜像拉取网络、容器代理、命名管道权限等问题；排查过程覆盖端口、容器状态、日志与 API 探活。
 - 为 Proxy 增加了 **DSH 专用 Anthropic 上游**（`upstream.agents.dsh`），并验证了服务启动后的端到端转发。
 - 为三件套增加了 `unless-stopped` 自动重启策略，并同步到部署脚本；实验完成后关闭了登录自启，保留数据与可恢复脚本。
@@ -83,7 +114,7 @@ TencentDB Agent Memory 不是“聊天记录向量库”，而是把 Agent 工�
 
 ### 2.4 评测与问题定位
 
-单次真实会话的全链路观测与问题分析见下文。详细实验记录、部署脚本与原始日志为内部版本，不在本仓库公开。
+单次真实会话的全链路观测与问题分析见下文。脱敏后的部署脚本与配置模板见 [scripts/deploy-stack.ps1](scripts/deploy-stack.ps1) 与 [deploy/.env.example](deploy/.env.example)；原始日志、完整本地记录与凭据不在本仓库公开。
 
 ---
 
@@ -225,19 +256,42 @@ DSH → Proxy 回写 L0 → /v3/conversation/add
 
 ---
 
-## 9. 复现线索
+## 9. 复现 / Windows 快速开始
 
-1. 按 [TencentDB Agent Memory 官方 README](https://github.com/TencentCloud/TencentDB-Agent-Memory) 用 Docker 启动三件套与 MemoryHub；
-2. 在 Panel 中创建 Team / 业务用户 / Agent / Task，保存业务用户的 `sk-mem-*`；
-3. 在 L1 抽取配置中选择适合任务的 prompt 模式（工程/团队协作用 `code`）；
-4. 在 DSH 中使用 **DeepSeek (deepseek-official)** 卡：
-   - `baseURL = http://<proxy-host>:8096/dsh/<space>`（**不要带 `/v1`**）；
-   - API Key 填业务用户的 `sk-mem-*`；
-   - 在 DSH 的 `upstream.agents.dsh` 中配置 Anthropic 上游，由 Proxy 注入真正的 DeepSeek API Key；
-5. 在新会话发第一条消息，按表单选择 Team / Agent / Task，观察 L0 与后续 L1/L2/L3；
-6. 实验结束后可停止三件套、恢复客户端配置默认模型，保留数据卷用于复盘。
+本仓库的 [scripts/deploy-stack.ps1](scripts/deploy-stack.ps1) 是官方 `deploy/global-images` 启动脚本（Bash）的 Windows PowerShell 版，负责：
 
-> 具体部署脚本、`.env` 示例与完整日志包含环境特定信息，未放入本 README。请勿把任何 API Key 或用户 key 提交到公开仓库。
+- 按 `deploy/.env` 拉取并启动 MemoryCore / MemoryHub / MemoryProxy；
+- 生成 Core 与 Proxy 配置（含 DSH 专用 Anthropic 上游）；
+- 等待 healthcheck、初始化 admin、生成 `deploy/.admin-key`；
+- 容器使用 `unless-stopped` 重启策略；
+- 只支持 SQLite 与 `current` persona trigger 模式（与本次实践一致）。
+
+官方项目与部署说明：[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory)。
+
+**步骤：**
+
+1. 启动 Docker Desktop（WSL2 backend）；若 Docker Hub 无法直连，请在 Docker Desktop 中配置本机代理。
+2. 在仓库根目录复制并填写配置：
+   ```powershell
+   Copy-Item deploy\.env.example deploy\.env
+   ```
+   - 至少填写 `MEMORY_LLM_API_KEY` 与 `PROXY_UPSTREAM_API_KEY`（可使用同一把 DeepSeek API Key）；
+   - 使用 DSH 时保留 `PROXY_DSH_UPSTREAM_URL=https://api.deepseek.com/anthropic`；`PROXY_DSH_UPSTREAM_API_KEY` 留空即复用 `PROXY_UPSTREAM_API_KEY`；
+   - 端口、镜像、卷可按需修改。
+3. 运行脚本（可选参数：`-SkipPull` 跳过镜像拉取；`-EnvPath` 指定其他 `.env` 文件）：
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\deploy-stack.ps1
+   ```
+4. 打开 `http://localhost:8125`，用 `deploy/.admin-key` 登录 Panel，创建 Team / 业务用户 / Agent / Task，保存业务用户的 `sk-mem-*`。
+5. 在 DSH 桌面版使用 **DeepSeek (deepseek-official)** 卡：
+   - `baseURL = http://127.0.0.1:8096/dsh/default`（**不要带 `/v1`**）；
+   - API Key 填业务用户的 `sk-mem-*`（不是上游 DeepSeek API Key）；
+   - 上游 Anthropic 端点已由脚本写入 `upstream.agents.dsh`，无需手动配置。
+6. 在新会话发第一条消息，按表单选择 Team / Agent / Task，观察 L0 与后续 L1/L2/L3。
+7. 暂停服务：`docker stop tdai-proxy tdai-memory-hub tdai-memory-core`（数据卷保留）；重新运行脚本或 `docker start` 即可恢复。
+
+> **安全**：`.env`、`.admin-key`、`.memory-core-config/`、`.proxy-config/`、备份与日志均已加入 `.gitignore`，不要提交或公开真实密钥。
+> 脚本改编自上游 MIT 许可的部署脚本，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ---
 
@@ -269,6 +323,8 @@ DSH → Proxy 回写 L0 → /v3/conversation/add
 
 **Evidence:** In one local session, L0=19, L1=2, L2=1, L3=1; DSH requests succeeded through the DSH-specific upstream; an L1 extraction run stored 2 memories and a later run failed with `parse_fail`. This was a single-session engineering validation, not a statistical A/B evaluation.
 
+**Artifacts:** This repository includes a sanitized Windows PowerShell deployment script (`scripts/deploy-stack.ps1`), a `deploy/.env.example` template, and third-party MIT notices.
+
 **Status:** Personal technical research / open-source practice. Sanitized; no credentials, accounts, local paths, or private data are included. Not affiliated with or endorsed by Tencent Cloud.
 
 ---
@@ -276,5 +332,6 @@ DSH → Proxy 回写 L0 → /v3/conversation/add
 ## 12. 声明
 
 - TencentDB Agent Memory 及相关名称、代码版权归其开源作者/腾讯云所有；该项目以 **MIT** 许可证开源（见其仓库 LICENSE）；
+- 部署脚本改编自 TencentDB Agent Memory 的 MIT 许可启动脚本，许可文本与署名见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；
 - 本文档不包含该项目源代码副本，仅记录个人学习、部署、源码分析与评测实践，**不代表官方**，也不构成生产使用建议；
 - 文中不包含第三方密钥和私人数据，请勿把真实凭据提交到任何公开仓库。
