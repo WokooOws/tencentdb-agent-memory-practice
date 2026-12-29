@@ -1,0 +1,11 @@
+# Never commit credentials or local experiment artifacts
+.env
+.env.*
+**/.env
+**/.env.*
+.admin-key
+.credentials.yaml
+**/backups/
+**/logs/
+*.key
+*.pem
